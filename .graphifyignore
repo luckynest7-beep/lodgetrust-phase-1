@@ -1,0 +1,11 @@
+# Exclude dependencies, build artifacts, caches, and generated data from graphify
+graphify-out/
+.venv/
+.pytest_cache/
+**/node_modules/
+**/dist/
+**/__pycache__/
+**/chroma_db/
+**/demo_images/
+backend/compliance_rag/chunks.json
+backend/compliance_rag/location_benchmarks.json

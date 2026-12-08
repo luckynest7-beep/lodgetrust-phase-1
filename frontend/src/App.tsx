@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import './App.css';
-import { ImageUploader } from './components/ImageUploader';
 import { AnalyzeResults } from './components/AnalyzeResults';
 import { SeedIndexPanel } from './components/SeedIndexPanel';
 import { ErrorBanner } from './components/ErrorBanner';
