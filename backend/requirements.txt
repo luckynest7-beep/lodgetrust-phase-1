@@ -14,3 +14,5 @@ sentence-transformers
 chromadb
 google-generativeai
 python-dotenv
+supabase
+httpx

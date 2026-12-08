@@ -82,7 +82,9 @@ from api.schemas import (  # noqa: E402
     TrustEvaluationResult,
 )
 from api.seed_index import seed_dummy_index  # noqa: E402
+from geocoding import geocode_address  # noqa: E402
 from hotel_database import get_available_cities, init_hotel_database, query_hotels, get_chennai_geojson  # noqa: E402
+from supabase_client import get_supabase  # noqa: E402
 
 import tempfile
 
@@ -429,13 +431,66 @@ async def analyze_images(
         except Exception as e:
             logger.warning(f"Location price RAG calculation failed: {e}")
 
-    return AnalyzeListingResponse(
-        results=per_image_results, 
-        aggregated=aggregated, 
+    response_obj = AnalyzeListingResponse(
+        results=per_image_results,
+        aggregated=aggregated,
         compliance=compliance_res,
         location_price=location_price_res,
-        trust_evaluation=trust_eval_res
+        trust_evaluation=trust_eval_res,
     )
+
+    # Geocode address and persist to Supabase
+    if location and location.strip():
+        geo = await geocode_address(location)
+        if not geo:
+            response_obj.geocode_error = "missing_token_or_no_match"
+        elif "error" in geo:
+            response_obj.geocode_error = geo["error"]
+        else:
+            supabase = get_supabase()
+            if not supabase:
+                logger.warning("Supabase credentials not configured; skipping map pin persistence.")
+                response_obj.geocode_error = "missing_supabase_credentials"
+            else:
+                try:
+                    response_obj.map_pin_created = True
+                    response_obj.matched_address = geo["matched_address"]
+                    response_obj.latitude = geo["latitude"]
+                    response_obj.longitude = geo["longitude"]
+
+                    aes_score = None
+                    if aggregated.composite_aesthetic:
+                        aes_score = aggregated.composite_aesthetic.composite_score
+                    elif aggregated.aesthetic_score is not None:
+                        aes_score = aggregated.aesthetic_score
+
+                    row = {
+                        "raw_address": location.strip(),
+                        "matched_address": geo["matched_address"],
+                        "latitude": geo["latitude"],
+                        "longitude": geo["longitude"],
+                        "claimed_star_rating": star_category,
+                        "claimed_price": price,
+                        "description": description or "",
+                        "food_included": food_included,
+                        "food_description": food_description or "",
+                        "trust_score": trust_eval_res.final_trust_percentage if trust_eval_res else None,
+                        "price_plausibility_score": trust_eval_res.price_plausibility_score if trust_eval_res else None,
+                        "description_match_score": trust_eval_res.description_match_score if trust_eval_res else None,
+                        "compliance_ratio": compliance_res.compliance_ratio if compliance_res else None,
+                        "aesthetic_score": aes_score,
+                        "audit_notes": trust_eval_res.analysis_notes if trust_eval_res else None,
+                        "full_result": response_obj.model_dump(mode="json"),
+                    }
+                    supabase.table("hotel_analyses").upsert(
+                        row, on_conflict="lat_rounded,lng_rounded"
+                    ).execute()
+                except Exception as e:
+                    logger.warning(f"Failed to persist analysis to Supabase: {e}")
+                    response_obj.map_pin_created = False
+                    response_obj.geocode_error = "supabase_upsert_failed"
+
+    return response_obj
 
 
 @app.get("/api/location-price", response_model=LocationPriceResult)
@@ -458,40 +513,120 @@ async def list_supported_cities():
     return get_available_cities()
 
 
+def _fetch_supabase_hotels() -> List[HotelListing]:
+    """Fetch user-analyzed hotels from Supabase hotel_analyses table."""
+    supabase = get_supabase()
+    if not supabase:
+        return []
+    try:
+        res = supabase.table("hotel_analyses").select(
+            "id, raw_address, matched_address, latitude, longitude, "
+            "claimed_star_rating, claimed_price, trust_score, compliance_ratio, "
+            "aesthetic_score, analyzed_at"
+        ).order("analyzed_at", desc=True).execute()
+        hotels: List[HotelListing] = []
+        for row in res.data or []:
+            lat = row["latitude"]
+            lng = row["longitude"]
+            hotels.append(
+                HotelListing(
+                    id=f"analyzed-{row['id']}",
+                    name=row.get("matched_address") or row.get("raw_address") or "Analyzed Property",
+                    city="Analyzed",
+                    state="India",
+                    address=row.get("matched_address") or row.get("raw_address") or "",
+                    latitude=lat,
+                    longitude=lng,
+                    coordinates=[lng, lat],
+                    accommodation_type="User-submitted",
+                    star_rating=row.get("claimed_star_rating") or 3,
+                    price_per_night=float(row.get("claimed_price") or 0),
+                    amenities=[],
+                    has_phase1_analysis=True,
+                    trust_score=row.get("trust_score"),
+                    aesthetic_score=row.get("aesthetic_score"),
+                    compliance_ratio=row.get("compliance_ratio"),
+                    analysis_status="VERIFIED",
+                    verified_date=str(row.get("analyzed_at") or "")[:10],
+                )
+            )
+        return hotels
+    except Exception as e:
+        logger.warning(f"Failed to fetch hotels from Supabase: {e}")
+        return []
+
+
 @app.get("/api/hotels", response_model=HotelListResponse)
 async def list_hotels(
-    city: Optional[str] = Query(None, description="City name in India (e.g., Goa, Mumbai, Delhi NCR, etc.)"),
-    accommodation_type: Optional[str] = Query(None, description="Type: Hotel, Resort, Heritage Palace, Boutique Lodge"),
+    city: Optional[str] = Query(None, description="City name filter"),
+    accommodation_type: Optional[str] = Query(None, description="Type filter"),
     min_stars: Optional[int] = Query(None, description="Minimum star rating (1-5)"),
-    verified_only: bool = Query(False, description="Filter only listings with completed Phase 1 trust audits"),
+    verified_only: bool = Query(False, description="Filter only listings with completed audits"),
     sort_by: str = Query("trust_score", description="Sort by: trust_score, price_asc, price_desc, stars_desc"),
     limit: int = Query(50, description="Max results")
 ):
-    """Retrieve verified hotel and lodge listings matching city and filter criteria."""
-    results = query_hotels(
-        city=city,
-        accommodation_type=accommodation_type,
-        min_star_rating=min_stars,
-        verified_only=verified_only,
-        sort_by=sort_by,
-        limit=limit
-    )
+    """Retrieve only analyzed hotels stored in Supabase hotel_analyses."""
+    hotels = _fetch_supabase_hotels()
+
+    if min_stars and min_stars > 0:
+        hotels = [h for h in hotels if (h.star_rating or 0) >= min_stars]
+
+    if sort_by == "price_asc":
+        hotels.sort(key=lambda h: h.price_per_night or 0)
+    elif sort_by == "price_desc":
+        hotels.sort(key=lambda h: h.price_per_night or 0, reverse=True)
+    elif sort_by == "stars_desc":
+        hotels.sort(key=lambda h: h.star_rating or 0, reverse=True)
+    else:
+        hotels.sort(key=lambda h: h.trust_score or 0, reverse=True)
+
     return HotelListResponse(
-        total=len(results),
+        total=len(hotels),
         city=city,
-        hotels=results
+        hotels=hotels[:limit],
     )
+
+
+@app.get("/api/analyses/{analysis_id}")
+async def get_stored_analysis(analysis_id: str):
+    """Retrieve a stored full_result analysis from Supabase by ID."""
+    supabase = get_supabase()
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Supabase is not configured")
+    clean_id = analysis_id.removeprefix("analyzed-")
+    try:
+        res = supabase.table("hotel_analyses").select("full_result").eq("id", clean_id).limit(1).execute()
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Stored analysis not found")
+        return res.data[0]["full_result"]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching stored analysis {analysis_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch stored analysis")
 
 
 @app.get("/api/geojson/chennai")
 async def get_chennai_geojson_endpoint():
-    """Retrieve authentic GeoJSON feature collection for Chennai hotels directly from Map_Data."""
-    data = get_chennai_geojson()
-    if not data:
-        raise HTTPException(
-            status_code=404,
-            detail="chennai_hotels.geojson not found in Map_Data folder"
-        )
+    """Retrieve GeoJSON feature collection of Supabase analyzed hotels."""
+    data = {"type": "FeatureCollection", "features": []}
+    supabase_hotels = _fetch_supabase_hotels()
+    for h in supabase_hotels:
+        data["features"].append({
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [h.longitude, h.latitude],
+            },
+            "properties": {
+                "id": h.id,
+                "name": h.name,
+                "trust_score": h.trust_score,
+                "star_rating": h.star_rating,
+                "accommodation_type": h.accommodation_type,
+                "has_phase1_analysis": True,
+            },
+        })
     return data
 
 

@@ -10,9 +10,10 @@ import { ErrorBanner } from './ErrorBanner';
 interface AnalyzeResultsProps {
   data: AnalyzeListingResponse;
   claimedPrice?: number;
+  readOnly?: boolean;
 }
 
-export const AnalyzeResults: React.FC<AnalyzeResultsProps> = ({ data, claimedPrice }) => {
+export const AnalyzeResults: React.FC<AnalyzeResultsProps> = ({ data, claimedPrice, readOnly = false }) => {
   const { results, aggregated } = data;
   const [activeTab, setActiveTab] = useState<number | 'aggregate'>('aggregate');
 
@@ -58,7 +59,9 @@ export const AnalyzeResults: React.FC<AnalyzeResultsProps> = ({ data, claimedPri
         {activeTab === 'aggregate' ? (
           <div>
             <div className="aggregate-intro-clean mb-4">
-              <div className="eyebrow-label">LISTING-LEVEL SYNTHESIS</div>
+              <div className="eyebrow-label">
+                {readOnly ? 'READ-ONLY STORED ANALYSIS • LISTING SYNTHESIS' : 'LISTING-LEVEL SYNTHESIS'}
+              </div>
               <h3 className="section-title">Aggregated Multimodal Intelligence</h3>
               <p className="section-desc">
                 Synthesized quality signals, lighting geometry, color harmonies, and amenity inventory across all {results.length} property photo(s).

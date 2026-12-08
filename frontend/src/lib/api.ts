@@ -120,6 +120,11 @@ export interface AnalyzeListingResponse {
     estimated_price?: number;
     analysis_notes?: string;
   } | null;
+  map_pin_created?: boolean;
+  matched_address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geocode_error?: string | null;
 }
 
 
@@ -306,6 +311,14 @@ export async function getHotels(options: HotelFilterOptions = {}): Promise<Hotel
   const response = await fetch(`${API_BASE}/api/hotels?${params.toString()}`);
   if (!response.ok) {
     throw new Error('Failed to fetch hotels');
+  }
+  return response.json();
+}
+
+export async function getStoredAnalysis(analysisId: string): Promise<AnalyzeListingResponse> {
+  const response = await fetch(`${API_BASE}/api/analyses/${encodeURIComponent(analysisId)}`);
+  if (!response.ok) {
+    throw new Error('Failed to fetch stored analysis');
   }
   return response.json();
 }

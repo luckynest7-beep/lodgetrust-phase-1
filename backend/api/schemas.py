@@ -133,6 +133,11 @@ class AnalyzeListingResponse(BaseModel):
     compliance: Optional[ComplianceResult] = Field(default=None, description="Module D HRACC compliance RAG results")
     location_price: Optional[LocationPriceResult] = Field(default=None, description="RAG Location expected price benchmark range")
     trust_evaluation: Optional[TrustEvaluationResult] = Field(default=None, description="Module E LLM evaluation")
+    map_pin_created: bool = Field(default=False, description="True if geocoded and persisted to Supabase")
+    matched_address: Optional[str] = Field(default=None, description="Geocoded matched address")
+    latitude: Optional[float] = Field(default=None, description="Geocoded latitude")
+    longitude: Optional[float] = Field(default=None, description="Geocoded longitude")
+    geocode_error: Optional[str] = Field(default=None, description="Reason map pin was not created, if applicable")
 
 
 class StolenAddResponse(BaseModel):

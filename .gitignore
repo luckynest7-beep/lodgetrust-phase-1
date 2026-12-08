@@ -34,6 +34,7 @@ htmlcov/
 # Environment variables
 .env
 .env.*
+!.env.example
 
 # Local tools & agents
 graphify-out/

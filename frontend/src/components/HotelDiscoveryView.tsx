@@ -87,9 +87,16 @@ const MAP_STYLES: Record<string, any> = {
 interface HotelDiscoveryViewProps {
   onAuditListing?: (hotel: HotelListing) => void;
   onCompareListings?: (hotels: HotelListing[]) => void;
+  onViewStoredAnalysis?: (hotel: HotelListing) => void;
+  focusCoordinates?: [number, number] | null;
 }
 
-export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditListing, onCompareListings }) => {
+export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({
+  onAuditListing,
+  onCompareListings,
+  onViewStoredAnalysis,
+  focusCoordinates,
+}) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<{ [id: string]: mapboxgl.Marker }>({});
@@ -97,6 +104,12 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
   const [cities, setCities] = useState<CityInfo[]>([]);
   const [selectedCity, setSelectedCity] = useState<string>('Chennai');
   const [citySearchQuery, setCitySearchQuery] = useState<string>('');
+
+  useEffect(() => {
+    if (focusCoordinates && mapRef.current) {
+      mapRef.current.flyTo({ center: focusCoordinates, zoom: 14, essential: true });
+    }
+  }, [focusCoordinates]);
   
   const [hotels, setHotels] = useState<HotelListing[]>([]);
   const [selectedHotel, setSelectedHotel] = useState<HotelListing | null>(null);
@@ -269,7 +282,7 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
       badge.style.transformOrigin = 'center center';
       badge.style.userSelect = 'none';
 
-      if (hotel.has_phase1_analysis && hotel.trust_score) {
+      if (hotel.has_phase1_analysis && hotel.trust_score !== null && hotel.trust_score !== undefined) {
         badge.style.backgroundColor = hotel.trust_score >= 90 ? '#34c759' : '#0a84ff';
         badge.style.border = '2px solid #ffffff';
         badge.innerText = `${Math.round(hotel.trust_score)}%`;
@@ -305,15 +318,20 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
             color: ${hotel.has_phase1_analysis ? '#248a3d' : '#636366'};
             padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-bottom: 8px; text-align: center;
           ">
-            ${hotel.has_phase1_analysis ? `◈ Benchmark Score (Sample): ${hotel.trust_score}%` : '○ Pending Live Audit'}
+            ${hotel.has_phase1_analysis ? `◈ Stored Trust Score: ${Math.round(hotel.trust_score ?? 0)}%` : '○ Pending Live Audit'}
           </div>
           <div style="display: flex; gap: 6px; margin-top: 4px;">
-            ${onAuditListing ? `
+            ${(hotel.id.startsWith('analyzed-') && hotel.has_phase1_analysis && onViewStoredAnalysis) ? `
+              <button id="popup-audit-${cleanHotelId}" style="
+                flex: 1; background: #0a84ff; color: #ffffff; border: none; border-radius: 6px;
+                padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer; transition: background 0.15s ease;
+              ">View stored analysis</button>
+            ` : (onAuditListing ? `
               <button id="popup-audit-${cleanHotelId}" style="
                 flex: 1; background: #34c759; color: #ffffff; border: none; border-radius: 6px;
                 padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer; transition: background 0.15s ease;
               ">Audit in Analysis</button>
-            ` : ''}
+            ` : '')}
             <button id="popup-compare-${cleanHotelId}" style="
               background: #0a84ff; color: #ffffff; border: none; border-radius: 6px;
               padding: 6px 10px; font-size: 11px; font-weight: 700; cursor: pointer; transition: background 0.15s ease;
@@ -327,9 +345,13 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
       // Attach button click handler when popup opens
       popup.on('open', () => {
         const auditBtn = document.getElementById(`popup-audit-${cleanHotelId}`);
-        if (auditBtn && onAuditListing) {
+        if (auditBtn) {
           auditBtn.onclick = () => {
-            onAuditListing(hotel);
+            if (hotel.id.startsWith('analyzed-') && hotel.has_phase1_analysis && onViewStoredAnalysis) {
+              onViewStoredAnalysis(hotel);
+            } else if (onAuditListing) {
+              onAuditListing(hotel);
+            }
           };
         }
         const compareBtn = document.getElementById(`popup-compare-${cleanHotelId}`);
@@ -351,7 +373,7 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
 
       markersRef.current[hotel.id] = marker;
     });
-  }, [hotels, onAuditListing]);
+  }, [hotels, onAuditListing, onViewStoredAnalysis]);
 
   // Handle hotel selection from card
   const handleSelectHotelCard = (hotel: HotelListing) => {
@@ -471,7 +493,7 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
                 transition: 'all 0.15s ease'
               }}
             >
-              {c.city} ({c.hotel_count})
+              {c.city}
             </button>
           ))}
         </div>
@@ -605,15 +627,11 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#34c759', display: 'inline-block' }} />
-                <span>Verified Trust Score &gt; 90%</span>
+                <span>Verified Trust Score ≥ 90%</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#0a84ff', display: 'inline-block' }} />
-                <span>Verified Trust Score 80-89%</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#636366', display: 'inline-block' }} />
-                <span>Pending Audit</span>
+                <span>Analyzed Property (&lt; 90%)</span>
               </div>
             </div>
           </div>
@@ -623,7 +641,7 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
         <div style={{ flex: '1 1 40%', minWidth: '340px', display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '560px', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px' }}>
             <span style={{ fontSize: '13px', fontWeight: 600, color: '#86868b' }}>
-              Showing {hotels.length} verified listings in {selectedCity}
+              Showing {hotels.length} analyzed {hotels.length === 1 ? 'listing' : 'listings'}
             </span>
           </div>
 
@@ -636,7 +654,9 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
 
           {!loading && hotels.length === 0 && (
             <div className="apple-card" style={{ padding: '32px', textAlign: 'center', background: 'rgba(255, 255, 255, 0.18)', backdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.40)' }}>
-              <p style={{ color: '#000000', fontSize: '15px', fontWeight: 850, margin: 0 }}>No hotels match the selected filter criteria.</p>
+              <p style={{ color: '#000000', fontSize: '15px', fontWeight: 850, margin: 0 }}>
+                No analyzed hotels stored yet. Run an analysis in the Analysis tab to pin a property on the map.
+              </p>
             </div>
           )}
 
@@ -784,7 +804,11 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          onAuditListing(hotel);
+                          if (hotel.id.startsWith('analyzed-') && hotel.has_phase1_analysis && onViewStoredAnalysis) {
+                            onViewStoredAnalysis(hotel);
+                          } else {
+                            onAuditListing(hotel);
+                          }
                         }}
                         style={{
                           background: '#15803d',
@@ -798,7 +822,9 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({ onAuditL
                           boxShadow: '0 2px 8px rgba(21, 128, 61, 0.3)'
                         }}
                       >
-                        Audit in Analysis
+                        {hotel.id.startsWith('analyzed-') && hotel.has_phase1_analysis
+                          ? 'View stored analysis'
+                          : 'Audit in Analysis'}
                       </button>
                     )}
                   </div>

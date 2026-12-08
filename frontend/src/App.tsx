@@ -6,7 +6,7 @@ import { SeedIndexPanel } from './components/SeedIndexPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { TrustEvaluationForm } from './components/TrustEvaluationForm';
 import { HotelDiscoveryView } from './components/HotelDiscoveryView';
-import { analyzeImages, AnalyzeListingResponse, HotelListing } from './lib/api';
+import { analyzeImages, AnalyzeListingResponse, getStoredAnalysis, HotelListing } from './lib/api';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'hotel_discovery' | 'analysis'>('hotel_discovery');
@@ -18,6 +18,27 @@ export const App: React.FC = () => {
   const [submittedPrice, setSubmittedPrice] = useState<number | undefined>(undefined);
   const [preloadedHotel, setPreloadedHotel] = useState<HotelListing | null>(null);
   const [comparisonHotels, setComparisonHotels] = useState<HotelListing[]>([]);
+  const [focusCoordinates, setFocusCoordinates] = useState<[number, number] | null>(null);
+  const [isReadOnlyResult, setIsReadOnlyResult] = useState(false);
+  const [storedHotelTitle, setStoredHotelTitle] = useState<string | null>(null);
+
+  const handleViewStoredAnalysis = async (hotel: HotelListing) => {
+    setError(null);
+    setLoading(true);
+    setStoredHotelTitle(hotel.address || hotel.name);
+    setIsReadOnlyResult(true);
+    setActiveTab('analysis');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const stored = await getStoredAnalysis(hotel.id);
+      setResults(stored);
+      setSubmittedPrice(hotel.price_per_night || undefined);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load stored analysis.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleCompareListings = (hotels: HotelListing[]) => {
     setComparisonHotels(hotels);
@@ -33,6 +54,8 @@ export const App: React.FC = () => {
 
     setLoading(true);
     setError(null);
+    setIsReadOnlyResult(false);
+    setStoredHotelTitle(null);
     setSubmittedPrice(formData?.price);
 
     try {
@@ -139,12 +162,15 @@ export const App: React.FC = () => {
         {activeTab === 'hotel_discovery' ? (
           <HotelDiscoveryView 
             onAuditListing={(hotel) => {
+              setIsReadOnlyResult(false);
               setPreloadedHotel(hotel);
               setComparisonHotels([hotel]);
               setActiveTab('analysis');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onCompareListings={handleCompareListings}
+            onViewStoredAnalysis={handleViewStoredAnalysis}
+            focusCoordinates={focusCoordinates}
           />
         ) : (
           <>
@@ -221,13 +247,74 @@ export const App: React.FC = () => {
             )}
 
             {/* Header Hero */}
-            <header className="hero-header">
-              <div className="eyebrow-pill">GLACIER MULTIMODAL INTELLIGENCE</div>
-              <h1 className="hero-title">Visual Quality & Listing Verification</h1>
-              <p className="hero-subtitle">
-                Autonomous multi-signal verification evaluating fine-tuned aesthetic scores, natural lighting geometry, color harmony palettes, and YOLO amenity completeness.
-              </p>
-            </header>
+            {isReadOnlyResult ? (
+              <div className="glass-outer-shell" style={{ marginBottom: '24px' }}>
+                <div className="apple-card" style={{
+                  padding: '20px 24px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                }}>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 850, color: '#0071E3', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                      READ-ONLY STORED ANALYSIS
+                    </div>
+                    <h2 style={{ margin: '4px 0 0 0', fontSize: '20px', fontWeight: 850, color: '#000000' }}>
+                      {storedHotelTitle || 'Stored Property Audit'}
+                    </h2>
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px' }}>
+                    <button
+                      onClick={() => {
+                        setActiveTab('hotel_discovery');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.35)',
+                        color: '#000000',
+                        border: '1px solid rgba(255, 255, 255, 0.5)',
+                        borderRadius: '10px',
+                        padding: '8px 16px',
+                        fontSize: '13px',
+                        fontWeight: 750,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ← Back to Map
+                    </button>
+                    <button
+                      onClick={() => {
+                        setIsReadOnlyResult(false);
+                        setStoredHotelTitle(null);
+                        setResults(null);
+                      }}
+                      style={{
+                        background: '#000000',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '10px',
+                        padding: '8px 16px',
+                        fontSize: '13px',
+                        fontWeight: 750,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + New Analysis
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <header className="hero-header">
+                <div className="eyebrow-pill">GLACIER MULTIMODAL INTELLIGENCE</div>
+                <h1 className="hero-title">Visual Quality & Listing Verification</h1>
+                <p className="hero-subtitle">
+                  Autonomous multi-signal verification evaluating fine-tuned aesthetic scores, natural lighting geometry, color harmony palettes, and YOLO amenity completeness.
+                </p>
+              </header>
+            )}
 
             {/* Main Processing Area */}
             <main className="main-panel">
@@ -235,7 +322,8 @@ export const App: React.FC = () => {
 
               <div style={{ display: 'flex', gap: '32px', alignItems: 'stretch', width: '100%', flexWrap: 'wrap' }}>
                 
-                {/* LEFT COLUMN: INPUT ASSETS (Glassmorphism Outer Shell + Inner Card) */}
+                {/* LEFT COLUMN: INPUT ASSETS (Hidden in Read-Only mode) */}
+                {!isReadOnlyResult && (
                 <div style={{ flex: '1 1 540px', minWidth: '420px', display: 'flex', flexDirection: 'column' }}>
                   <div className="glass-outer-shell input-glass-panel">
                     <div className="apple-card" style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '28px' }}>
@@ -271,6 +359,7 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* RIGHT COLUMN: OUTPUT (Glassmorphism Outer Shell + Inner Card) */}
                 <div style={{ flex: '1 1 540px', minWidth: '420px', display: 'flex', flexDirection: 'column' }}>
@@ -481,13 +570,62 @@ export const App: React.FC = () => {
 
               </div>
 
+              {/* Geocode Map Pin Confirmation Banner */}
+              {results && !loading && !isReadOnlyResult && (results.map_pin_created || results.geocode_error) && (
+                <div className="glass-outer-shell" style={{ marginBottom: '20px' }}>
+                  <div className="apple-card" style={{
+                    padding: '14px 20px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                  }}>
+                    {results.map_pin_created ? (
+                      <>
+                        <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#15803d' }}>
+                          Pinned on the map at: {results.matched_address}
+                        </span>
+                        {results.longitude != null && results.latitude != null && (
+                          <button
+                            onClick={() => {
+                              setFocusCoordinates([results.longitude!, results.latitude!]);
+                              setActiveTab('hotel_discovery');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            style={{
+                              background: '#0a84ff',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '8px',
+                              padding: '6px 14px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            View on map
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span style={{ fontSize: '13px', fontWeight: 500, color: '#b45309' }}>
+                        Could not place this on the map ({results.geocode_error})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Results View - Full Breakdown Below */}
-              {results && !loading && <AnalyzeResults data={results} claimedPrice={submittedPrice} />}
+              {results && !loading && <AnalyzeResults data={results} claimedPrice={submittedPrice} readOnly={isReadOnlyResult} />}
 
               {/* FAISS Index Management Panel */}
-              <div className="mt-5" style={{ marginTop: '32px' }}>
-                <SeedIndexPanel />
-              </div>
+              {!isReadOnlyResult && (
+                <div className="mt-5" style={{ marginTop: '32px' }}>
+                  <SeedIndexPanel />
+                </div>
+              )}
             </main>
           </>
         )}
