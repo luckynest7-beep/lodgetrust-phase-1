@@ -39,6 +39,14 @@ htmlcov/
 # Local tools & agents
 graphify-out/
 .claude-flow/
+.ultralytics/
+
+# Local launcher & transient SQLite sidecars
+launch.bat
+*.db-wal
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Backups & scratch folders
 *_backup/

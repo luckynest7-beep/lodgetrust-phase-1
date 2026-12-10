@@ -23,6 +23,7 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
   initialStars,
   initialPrice
 }) => {
+  const [hotelName, setHotelName] = useState('');
   const [location, setLocation] = useState(initialLocation || 'Chennai');
   const [showMap, setShowMap] = useState(false);
   const [description, setDescription] = useState(initialDescription || '');
@@ -68,6 +69,7 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
 
   const handleSubmit = () => {
     onSubmit({
+      hotelName,
       location,
       description,
       price: price === '' ? 0 : price,
@@ -107,6 +109,33 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
 
   return (
     <div className="trust-evaluation-form" style={{ color: '#000000' }}>
+      {/* Hotel / Property Name Input */}
+      <div className="form-group" style={{ marginBottom: '20px' }}>
+        <label className="eyebrow-label" style={{ display: 'block', fontSize: '11.5px', letterSpacing: '0.08em', color: '#000000', fontWeight: 850, marginBottom: '8px' }}>
+          HOTEL / PROPERTY NAME
+        </label>
+        <input
+          type="text"
+          value={hotelName}
+          onChange={(e) => setHotelName(e.target.value)}
+          placeholder="e.g. Taj Coromandel, Grand Palace Hotel..."
+          disabled={disabled}
+          style={{
+            width: '100%',
+            padding: '12px 16px',
+            borderRadius: '12px',
+            border: '1.5px solid rgba(255, 255, 255, 0.45)',
+            background: 'rgba(255, 255, 255, 0.22)',
+            backdropFilter: 'blur(12px)',
+            color: '#000000',
+            fontSize: '14px',
+            fontWeight: 600,
+            outline: 'none',
+            boxSizing: 'border-box',
+          }}
+        />
+      </div>
+
       {/* 1. Image Upload Box */}
       <div className="form-group" style={{ marginBottom: '24px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
@@ -333,88 +362,17 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
       <div className="form-group" style={{ marginBottom: '24px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
           <label className="eyebrow-label" style={{ fontSize: '11.5px', letterSpacing: '0.08em', color: '#000000', fontWeight: 850, margin: 0 }}>
-            2. PROPERTY LOCATION (RAG BENCHMARK)
+            2. LOCATION
           </label>
           <span style={{ fontSize: '11px', color: '#0071E3', fontWeight: 800, background: 'rgba(0, 113, 227, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>Vector Indexed</span>
         </div>
         <input 
           type="text"
-          placeholder="e.g. Goa, Baga Beach or Mumbai, BKC or Shimla Mall Road"
+          placeholder="e.g. Taj Coromandel, Nungambakkam, Chennai"
           value={location}
           onChange={(e) => setLocation(e.target.value)}
           disabled={disabled}
-          style={{ marginBottom: '12px' }}
         />
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {popularLocations.map((loc) => {
-            const isSelected = location.toLowerCase().includes(loc.toLowerCase());
-            return (
-              <button
-                key={loc}
-                type="button"
-                onClick={() => setLocation(loc)}
-                style={{
-                  background: isSelected ? '#000000' : 'rgba(255, 255, 255, 0.28)',
-                  backdropFilter: 'blur(16px)',
-                  color: isSelected ? '#FFFFFF' : '#000000',
-                  border: isSelected ? '1.5px solid #000000' : '1px solid rgba(255, 255, 255, 0.45)',
-                  borderRadius: '10px',
-                  padding: '6px 12px',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: isSelected ? '0 4px 12px rgba(0,0,0,0.25)' : 'var(--shadow-sm)',
-                  transition: 'all 0.15s ease'
-                }}
-              >
-                {loc}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Map Explorer Toggle & Component */}
-        <div style={{ marginTop: '16px' }}>
-          <button
-            type="button"
-            onClick={() => setShowMap(!showMap)}
-            style={{
-              background: showMap ? 'rgba(0, 113, 227, 0.2)' : 'rgba(255, 255, 255, 0.28)',
-              backdropFilter: 'blur(16px)',
-              color: showMap ? '#0071E3' : '#000000',
-              border: showMap ? '1.5px solid #0071E3' : '1px solid rgba(255, 255, 255, 0.45)',
-              borderRadius: '12px',
-              padding: '9px 16px',
-              fontSize: '13.5px',
-              fontWeight: 800,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: 'var(--shadow-sm)',
-              transition: 'all 0.2s ease',
-              marginBottom: showMap ? '14px' : '0'
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
-              <line x1="8" y1="2" x2="8" y2="18" />
-              <line x1="16" y1="6" x2="16" y2="22" />
-            </svg>
-            <span>{showMap ? 'Hide Mapbox Hotel Explorer' : 'Explore Nearby Hotels on Mapbox'}</span>
-          </button>
-
-          {showMap && (
-            <div style={{ marginTop: '12px', borderRadius: '16px', overflow: 'hidden', border: '1.5px solid rgba(255, 255, 255, 0.45)', boxShadow: 'var(--shadow-sm)' }}>
-              <HotelMap
-                initialCenter={getCoordinatesForLocation(location)}
-                initialZoom={10}
-                height="380px"
-                onSelectHotel={handleSelectHotel}
-              />
-            </div>
-          )}
-        </div>
       </div>
 
       {/* 3. Description Box */}

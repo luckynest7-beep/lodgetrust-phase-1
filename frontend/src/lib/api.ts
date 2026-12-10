@@ -150,12 +150,14 @@ export async function analyzeImages(
   price: number = 0,
   foodIncluded: boolean = false,
   foodDescription: string = '',
-  location: string = ''
+  location: string = '',
+  hotelName: string = ''
 ): Promise<AnalyzeListingResponse> {
   const formData = new FormData();
   files.forEach((file) => formData.append('files', file));
   formData.append('star_category', starCategory.toString());
   formData.append('location', location);
+  formData.append('hotel_name', hotelName);
   formData.append('description', description);
   formData.append('price', price.toString());
   formData.append('food_included', foodIncluded.toString());

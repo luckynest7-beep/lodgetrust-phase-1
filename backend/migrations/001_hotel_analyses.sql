@@ -1,6 +1,7 @@
 -- Migration: create hotel_analyses table for persisting analyzed addresses
 create table if not exists hotel_analyses (
   id uuid primary key default gen_random_uuid(),
+  hotel_name text,
   raw_address text not null,
   matched_address text not null,
   latitude double precision not null,

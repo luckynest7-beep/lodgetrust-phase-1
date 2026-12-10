@@ -50,6 +50,16 @@ def add_image(image: Union[Image.Image, str, Path], listing_id: str, image_id: s
     _METADATA.append((listing_id, image_id))
 
 
+def add_embedding(vec: np.ndarray, listing_id: str, image_id: str) -> None:
+    """Add a precomputed normalized embedding vector to the FAISS index."""
+    global _METADATA
+    vec_1d = np.asarray(vec, dtype=np.float32).reshape(-1)
+    dim = vec_1d.shape[0]
+    index = _get_or_create_index(dim)
+    index.add(vec_1d.reshape(1, -1))
+    _METADATA.append((listing_id, image_id))
+
+
 def add_images(images_with_meta: List[Tuple[Union[Image.Image, str, Path], str, str]]) -> None:
     """Bulk add images to the index.
 
@@ -106,8 +116,8 @@ def check_stolen(
 
         matched_listing, matched_img = _METADATA[idx]
 
-        # Self-match guard: skip images belonging to the exact same listing
-        if matched_listing == listing_id:
+        # Self-match guard: skip images belonging to the same hotel/listing (case-insensitive)
+        if matched_listing.strip().lower() == listing_id.strip().lower():
             continue
 
         sim_float = float(sim)

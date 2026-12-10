@@ -267,40 +267,34 @@ export const HotelDiscoveryView: React.FC<HotelDiscoveryViewProps> = ({
       // Scaling this inner child prevents overwriting Mapbox's translate transform on the container!
       const badge = document.createElement('div');
       badge.className = 'custom-map-marker-badge';
-      badge.style.width = '34px';
-      badge.style.height = '34px';
-      badge.style.borderRadius = '50%';
+      const pinColor = (hotel.has_phase1_analysis && hotel.trust_score !== null && hotel.trust_score !== undefined)
+        ? (hotel.trust_score >= 90 ? '#34c759' : '#0a84ff')
+        : '#636366';
+
+      badge.style.width = '30px';
+      badge.style.height = '38px';
       badge.style.display = 'flex';
       badge.style.alignItems = 'center';
       badge.style.justifyContent = 'center';
-      badge.style.fontSize = '11px';
-      badge.style.fontWeight = '700';
-      badge.style.color = '#ffffff';
       badge.style.cursor = 'pointer';
-      badge.style.boxShadow = '0 4px 12px rgba(0,0,0,0.5)';
-      badge.style.transition = 'transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease';
-      badge.style.transformOrigin = 'center center';
+      badge.style.filter = 'drop-shadow(0 4px 8px rgba(0,0,0,0.45))';
+      badge.style.transition = 'transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s ease';
+      badge.style.transformOrigin = 'bottom center';
       badge.style.userSelect = 'none';
-
-      if (hotel.has_phase1_analysis && hotel.trust_score !== null && hotel.trust_score !== undefined) {
-        badge.style.backgroundColor = hotel.trust_score >= 90 ? '#34c759' : '#0a84ff';
-        badge.style.border = '2px solid #ffffff';
-        badge.innerText = `${Math.round(hotel.trust_score)}%`;
-      } else {
-        badge.style.backgroundColor = '#636366';
-        badge.style.border = '2px solid rgba(255,255,255,0.7)';
-        badge.innerText = 'H';
-        badge.style.fontWeight = '800';
-        badge.style.fontSize = '12px';
-      }
+      badge.innerHTML = `
+        <svg width="30" height="38" viewBox="0 0 24 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 0C5.373 0 0 5.373 0 12c0 8.25 12 18 12 18s12-9.75 12-18c0-6.627-5.373-12-12-12z" fill="${pinColor}" stroke="#ffffff" stroke-width="1.6"/>
+          <circle cx="12" cy="11.5" r="4.2" fill="#ffffff"/>
+        </svg>
+      `;
 
       container.addEventListener('mouseenter', () => { 
-        badge.style.transform = 'scale(1.22)'; 
-        badge.style.boxShadow = '0 6px 18px rgba(0,0,0,0.7)';
+        badge.style.transform = 'scale(1.18)'; 
+        badge.style.filter = 'drop-shadow(0 6px 12px rgba(0,0,0,0.65))';
       });
       container.addEventListener('mouseleave', () => { 
         badge.style.transform = 'scale(1)'; 
-        badge.style.boxShadow = '0 4px 12px rgba(0,0,0,0.5)';
+        badge.style.filter = 'drop-shadow(0 4px 8px rgba(0,0,0,0.45))';
       });
 
       container.appendChild(badge);

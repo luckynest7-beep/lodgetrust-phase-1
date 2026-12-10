@@ -57,9 +57,10 @@ except ImportError:
     get_location_price_range = None
 
 from ai_image_detector import detect_ai_generated  # noqa: E402
+from clip_utils import embed_image  # noqa: E402
 from combine_signals import combine_for_image, combine_for_listing  # noqa: E402
 from furniture_detector import DEFAULT_EXPECTED_AMENITIES  # noqa: E402
-from stolen_image import add_image, check_stolen, clear_index  # noqa: E402
+from stolen_image import add_embedding, add_image, check_stolen, clear_index  # noqa: E402
 
 # Import the refactored evaluator
 from trust_evaluator import analyze_hotel_review
@@ -108,8 +109,28 @@ async def lifespan(app: FastAPI):
     def _seed():
         try:
             init_hotel_database()
+            supabase = get_supabase()
+            loaded_sb = 0
+            if supabase:
+                try:
+                    import numpy as np
+                    res = supabase.table("hotel_image_embeddings").select(
+                        "hotel_name, image_filename, embedding"
+                    ).execute()
+                    for row in res.data or []:
+                        emb = row.get("embedding")
+                        if emb:
+                            add_embedding(
+                                np.array(emb, dtype=np.float32),
+                                row.get("hotel_name") or "unknown_hotel",
+                                row.get("image_filename") or "image.jpg",
+                            )
+                            loaded_sb += 1
+                    logger.info(f"Hydrated FAISS index with {loaded_sb} embeddings from Supabase.")
+                except Exception as sb_err:
+                    logger.warning(f"Supabase FAISS hydration skipped: {sb_err}")
             count = seed_dummy_index()
-            logger.info(f"Startup complete. Seeded {count} demo images in FAISS index.")
+            logger.info(f"Startup complete. Supabase={loaded_sb}, Demo={count} images in FAISS index.")
         except Exception as e:
             logger.warning(f"Demo FAISS index seeding status: {e}")
 
@@ -215,7 +236,8 @@ async def analyze_images(
     description: Optional[str] = Form(""),
     price: Optional[float] = Form(0.0),
     food_included: Optional[bool] = Form(False),
-    food_description: Optional[str] = Form("")
+    food_description: Optional[str] = Form(""),
+    hotel_name: Optional[str] = Form("")
 ):
     """Analyze one or more uploaded listing images across B1, B2, B3, and Module D."""
     if not files:
@@ -223,6 +245,27 @@ async def analyze_images(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No files were provided for analysis.",
         )
+
+    # Return stored analysis immediately if hotel_name and location already exist in Supabase
+    clean_name = (hotel_name or "").strip()
+    clean_loc = (location or "").strip()
+    if clean_name and clean_loc:
+        supabase = get_supabase()
+        if supabase:
+            try:
+                existing = (
+                    supabase.table("hotel_analyses")
+                    .select("full_result")
+                    .ilike("hotel_name", clean_name)
+                    .ilike("raw_address", clean_loc)
+                    .limit(1)
+                    .execute()
+                )
+                if existing.data and existing.data[0].get("full_result"):
+                    logger.info(f"Returning cached Supabase analysis for '{clean_name}' at '{clean_loc}'")
+                    return existing.data[0]["full_result"]
+            except Exception as e:
+                logger.warning(f"Supabase cache lookup failed: {e}")
 
     pil_images: List[Image.Image] = []
     per_image_results: List[AnalyzeImageResult] = []
@@ -246,16 +289,31 @@ async def analyze_images(
         pil_images.append(img)
         img_errors: List[str] = []
 
-        # 1. B1 Stolen Image Detection (using listing_id="query" placeholder)
+        # 1. B1 Stolen Image Detection (compare against hotel_name, then auto-index)
+        current_hotel_name = (hotel_name or "").strip() or (location or "").strip() or "unknown_hotel"
         b1_res: Optional[StolenResult] = None
         try:
-            raw_b1 = check_stolen(img, listing_id="query", threshold=0.95)
+            raw_b1 = check_stolen(img, listing_id=current_hotel_name, threshold=0.90)
             b1_res = StolenResult(
                 is_flagged=raw_b1.get("is_flagged", False),
                 matched_listing_id=raw_b1.get("matched_listing_id"),
                 matched_image_id=raw_b1.get("matched_image_id"),
                 similarity_score=raw_b1.get("similarity_score", 0.0),
             )
+            # Auto-index this image into live FAISS & persist to Supabase
+            vec = embed_image(img)
+            img_fname = file.filename or "image.jpg"
+            add_embedding(vec, current_hotel_name, img_fname)
+            supabase = get_supabase()
+            if supabase:
+                try:
+                    supabase.table("hotel_image_embeddings").insert({
+                        "hotel_name": current_hotel_name,
+                        "image_filename": img_fname,
+                        "embedding": vec.tolist(),
+                    }).execute()
+                except Exception as sb_ins_err:
+                    logger.warning(f"Failed to persist image embedding to Supabase: {sb_ins_err}")
         except Exception as e:
             logger.warning(f"B1 stolen detection failed for '{file.filename}': {e}")
             img_errors.append(f"b1_stolen: {str(e)}")
@@ -465,6 +523,7 @@ async def analyze_images(
                         aes_score = aggregated.aesthetic_score
 
                     row = {
+                        "hotel_name": (hotel_name or "").strip() or None,
                         "raw_address": location.strip(),
                         "matched_address": geo["matched_address"],
                         "latitude": geo["latitude"],
@@ -520,7 +579,7 @@ def _fetch_supabase_hotels() -> List[HotelListing]:
         return []
     try:
         res = supabase.table("hotel_analyses").select(
-            "id, raw_address, matched_address, latitude, longitude, "
+            "id, hotel_name, raw_address, matched_address, latitude, longitude, "
             "claimed_star_rating, claimed_price, trust_score, compliance_ratio, "
             "aesthetic_score, analyzed_at"
         ).order("analyzed_at", desc=True).execute()
@@ -531,7 +590,7 @@ def _fetch_supabase_hotels() -> List[HotelListing]:
             hotels.append(
                 HotelListing(
                     id=f"analyzed-{row['id']}",
-                    name=row.get("matched_address") or row.get("raw_address") or "Analyzed Property",
+                    name=row.get("hotel_name") or row.get("matched_address") or row.get("raw_address") or "Analyzed Property",
                     city="Analyzed",
                     state="India",
                     address=row.get("matched_address") or row.get("raw_address") or "",

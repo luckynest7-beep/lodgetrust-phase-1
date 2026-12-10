@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import './App.css';
 import { AnalyzeResults } from './components/AnalyzeResults';
-import { SeedIndexPanel } from './components/SeedIndexPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { TrustEvaluationForm } from './components/TrustEvaluationForm';
 import { HotelDiscoveryView } from './components/HotelDiscoveryView';
 import { analyzeImages, AnalyzeListingResponse, getStoredAnalysis, HotelListing } from './lib/api';
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'hotel_discovery' | 'analysis'>('hotel_discovery');
+  const [activeTab, setActiveTab] = useState<'home' | 'hotel_discovery' | 'analysis'>('home');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<AnalyzeListingResponse | null>(null);
@@ -65,7 +64,8 @@ export const App: React.FC = () => {
         formData?.price || 0,
         formData?.foodIncluded || false,
         formData?.foodDescription || '',
-        formData?.location || ''
+        formData?.location || '',
+        formData?.hotelName || ''
       );
       setResults(data);
     } catch (err: any) {
@@ -89,13 +89,44 @@ export const App: React.FC = () => {
       <div className="glacier-video-overlay" />
 
       {/* Top Navigation Bar */}
-      <nav className="top-nav">
-        <div className="nav-container">
-          <div className="brand-lockup">
-            <span className="brand-symbol">◈</span>
-            <span className="brand-name">LodgeTrust</span>
-            <span className="brand-badge">Glacier Intelligence</span>
+      <nav className="top-nav" style={{ minHeight: '76px', padding: '14px 0', display: 'flex', alignItems: 'center' }}>
+        <div className="nav-container" style={{ maxWidth: '100%', width: '100%', padding: '0 24px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: '24px' }}>
+          <div
+            className="brand-lockup"
+            onClick={() => setActiveTab('home')}
+            style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' }}
+          >
+            <span className="brand-symbol" style={{ fontSize: '26px' }}>◈</span>
+            <span className="brand-name" style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '-0.02em' }}>LodgeTrust</span>
           </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginRight: 'auto' }}>
+            {([
+              { id: 'home', label: 'Home' },
+              { id: 'analysis', label: 'Analysis' },
+              { id: 'hotel_discovery', label: 'Discovery' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                style={{
+                  background: 'transparent',
+                  color: '#000000',
+                  border: 'none',
+                  borderBottom: activeTab === tab.id ? '2px solid #000000' : '2px solid transparent',
+                  padding: '8px 2px',
+                  fontSize: '15.5px',
+                  fontWeight: activeTab === tab.id ? 850 : 600,
+                  opacity: activeTab === tab.id ? 1 : 0.72,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           <div className="nav-status">
             <span className="status-indicator-dot" />
             <span className="status-label">Neural Engine Active</span>
@@ -104,61 +135,88 @@ export const App: React.FC = () => {
       </nav>
 
       <div className="app-container">
-        {/* Navigation Bar (Double-Bezel Glass Pill) */}
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '32px' }}>
-          <div style={{
-            background: 'rgba(255, 255, 255, 0.22)',
-            backdropFilter: 'blur(28px) saturate(190%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-            padding: '6px',
-            borderRadius: '20px',
-            border: '1.5px solid rgba(255, 255, 255, 0.45)',
-            display: 'flex',
-            gap: '8px',
-            boxShadow: '0 8px 32px -4px rgba(15, 35, 55, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.6)'
-          }}>
-            <button
-              onClick={() => setActiveTab('analysis')}
-              style={{
-                background: activeTab === 'analysis' ? '#000000' : 'transparent',
-                color: activeTab === 'analysis' ? '#FFFFFF' : '#000000',
-                border: 'none',
-                borderRadius: '14px',
-                padding: '11px 26px',
-                fontSize: '14px',
-                fontWeight: 850,
-                cursor: 'pointer',
-                transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-                display: 'flex',
-                alignItems: 'center',
-                boxShadow: activeTab === 'analysis' ? '0 6px 18px rgba(0, 0, 0, 0.25)' : 'none'
-              }}
-            >
-              <span>Analysis</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('hotel_discovery')}
-              style={{
-                background: activeTab === 'hotel_discovery' ? '#000000' : 'transparent',
-                color: activeTab === 'hotel_discovery' ? '#FFFFFF' : '#000000',
-                border: 'none',
-                borderRadius: '14px',
-                padding: '11px 26px',
-                fontSize: '14px',
-                fontWeight: 850,
-                cursor: 'pointer',
-                transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-                display: 'flex',
-                alignItems: 'center',
-                boxShadow: activeTab === 'hotel_discovery' ? '0 6px 18px rgba(0, 0, 0, 0.25)' : 'none'
-              }}
-            >
-              <span>Hotel Discovery</span>
-            </button>
-          </div>
-        </div>
+        {activeTab === 'home' ? (
+          <div style={{ maxWidth: '1040px', margin: '0 auto', padding: '24px 0 48px 0' }}>
+            <div className="glass-outer-shell" style={{ marginBottom: '28px' }}>
+              <div className="apple-card" style={{ padding: '48px 40px', textAlign: 'center' }}>
+                <div className="eyebrow-pill" style={{ marginBottom: '16px' }}>
+                  MULTIMODAL HOSPITALITY VERIFICATION
+                </div>
+                <h1 className="hero-title" style={{ marginBottom: '14px' }}>
+                  Verify Hotel Listings Before You Book
+                </h1>
+                <p className="hero-subtitle" style={{ maxWidth: '640px', margin: '0 auto 28px auto' }}>
+                  LodgeTrust combines computer vision, FAISS duplicate-image detection, HRACC regulatory RAG, and Gemini trust arbitration to audit lodging listings and pin verified results on the map.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setActiveTab('analysis')}
+                    style={{
+                      background: '#000000',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      borderRadius: '14px',
+                      padding: '13px 28px',
+                      fontSize: '14.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      boxShadow: '0 8px 20px rgba(0, 0, 0, 0.22)',
+                    }}
+                  >
+                    Start Listing Analysis →
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('hotel_discovery')}
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.35)',
+                      color: '#000000',
+                      border: '1.5px solid rgba(255, 255, 255, 0.55)',
+                      borderRadius: '14px',
+                      padding: '13px 28px',
+                      fontSize: '14.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Explore Verified Map
+                  </button>
+                </div>
+              </div>
+            </div>
 
-        {activeTab === 'hotel_discovery' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
+              <div className="apple-card" style={{ padding: '26px' }}>
+                <div className="eyebrow-label" style={{ color: '#0071E3', marginBottom: '8px' }}>MODULE B • VISION</div>
+                <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 850, color: '#000000' }}>
+                  Stolen &amp; AI-Image Detection
+                </h3>
+                <p style={{ margin: 0, fontSize: '13.5px', lineHeight: 1.6, color: '#1E293B', fontWeight: 600 }}>
+                  Checks every room photo against Supabase-backed CLIP/FAISS embeddings, detects synthetic deepfakes, and scores aesthetics &amp; YOLO amenities.
+                </p>
+              </div>
+
+              <div className="apple-card" style={{ padding: '26px' }}>
+                <div className="eyebrow-label" style={{ color: '#059669', marginBottom: '8px' }}>MODULE D • RAG</div>
+                <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 850, color: '#000000' }}>
+                  HRACC &amp; South India Pricing
+                </h3>
+                <p style={{ margin: 0, fontSize: '13.5px', lineHeight: 1.6, color: '#1E293B', fontWeight: 600 }}>
+                  Audits claimed star ratings against HRACC standards and benchmarks nightly tariffs across South India and major Indian markets.
+                </p>
+              </div>
+
+              <div className="apple-card" style={{ padding: '26px' }}>
+                <div className="eyebrow-label" style={{ color: '#D97706', marginBottom: '8px' }}>MODULE E • DISCOVERY</div>
+                <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 850, color: '#000000' }}>
+                  Persistent Map &amp; Read-Only Audits
+                </h3>
+                <p style={{ margin: 0, fontSize: '13.5px', lineHeight: 1.6, color: '#1E293B', fontWeight: 600 }}>
+                  Geocodes analyzed properties into Supabase and plots them on the Discovery map for instant read-only inspection.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'hotel_discovery' ? (
           <HotelDiscoveryView 
             onAuditListing={(hotel) => {
               setIsReadOnlyResult(false);
@@ -618,13 +676,6 @@ export const App: React.FC = () => {
 
               {/* Results View - Full Breakdown Below */}
               {results && !loading && <AnalyzeResults data={results} claimedPrice={submittedPrice} readOnly={isReadOnlyResult} />}
-
-              {/* FAISS Index Management Panel */}
-              {!isReadOnlyResult && (
-                <div className="mt-5" style={{ marginTop: '32px' }}>
-                  <SeedIndexPanel />
-                </div>
-              )}
             </main>
           </>
         )}
