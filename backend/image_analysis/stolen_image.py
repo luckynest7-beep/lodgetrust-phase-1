@@ -1,26 +1,69 @@
 """B1 Stolen / Reused Image Detection module using CLIP embeddings and FAISS similarity search."""
 
 import json
+import logging
 from pathlib import Path
-from typing import List, Tuple, Union, Optional
+from typing import Any, List, Tuple, Union, Optional
 import numpy as np
 from PIL import Image
-import faiss
+
+try:
+    import faiss
+except (ImportError, OSError) as _faiss_err:
+    faiss = None
+    logging.getLogger("lodgetrust.b1").warning(
+        "FAISS native library unavailable (%s); using NumPy IndexFlatIP fallback.",
+        _faiss_err,
+    )
 
 from clip_utils import embed_image
 
 DEFAULT_SIM_THRESHOLD = 0.95
 DEFAULT_EMBED_DIM = 768
 
-_INDEX: Optional[faiss.IndexFlatIP] = None
+
+class _NumpyIndexFlatIP:
+    """Pure-NumPy drop-in fallback for faiss.IndexFlatIP when faiss is unavailable."""
+
+    def __init__(self, dim: int):
+        self.dim = dim
+        self._vectors = np.empty((0, dim), dtype=np.float32)
+
+    @property
+    def ntotal(self) -> int:
+        return int(self._vectors.shape[0])
+
+    def add(self, vecs: np.ndarray) -> None:
+        arr = np.asarray(vecs, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        self._vectors = np.vstack([self._vectors, arr]) if self.ntotal > 0 else arr.copy()
+
+    def search(self, queries: np.ndarray, k: int) -> Tuple[np.ndarray, np.ndarray]:
+        q = np.asarray(queries, dtype=np.float32)
+        if q.ndim == 1:
+            q = q.reshape(1, -1)
+        if self.ntotal == 0 or k <= 0:
+            return (
+                np.empty((q.shape[0], 0), dtype=np.float32),
+                np.empty((q.shape[0], 0), dtype=np.int64),
+            )
+        k_eff = min(k, self.ntotal)
+        sims = q @ self._vectors.T
+        order = np.argsort(-sims, axis=1)[:, :k_eff]
+        top_sims = np.take_along_axis(sims, order, axis=1).astype(np.float32)
+        return top_sims, order.astype(np.int64)
+
+
+_INDEX: Optional[Any] = None
 _METADATA: List[Tuple[str, str]] = []  # List of (listing_id, image_id)
 
 
-def _get_or_create_index(dim: int = DEFAULT_EMBED_DIM) -> faiss.IndexFlatIP:
+def _get_or_create_index(dim: int = DEFAULT_EMBED_DIM) -> Any:
     """Return the global FAISS index instance, initializing it if necessary."""
     global _INDEX
     if _INDEX is None:
-        _INDEX = faiss.IndexFlatIP(dim)
+        _INDEX = faiss.IndexFlatIP(dim) if faiss is not None else _NumpyIndexFlatIP(dim)
     return _INDEX
 
 
@@ -165,7 +208,11 @@ def save_index(file_path: Union[str, Path]) -> None:
         meta_path = Path(f"{file_path}.meta.json")
 
     index = _get_or_create_index()
-    faiss.write_index(index, str(faiss_path))
+    if faiss is not None and not isinstance(index, _NumpyIndexFlatIP):
+        faiss.write_index(index, str(faiss_path))
+    else:
+        with open(faiss_path, "wb") as f:
+            np.save(f, index._vectors, allow_pickle=False)
 
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(_METADATA, f, indent=2)
@@ -190,6 +237,15 @@ def load_index(file_path: Union[str, Path]) -> None:
     if not faiss_path.exists() or not meta_path.exists():
         raise FileNotFoundError(f"Index or metadata file not found at {faiss_path} / {meta_path}")
 
-    _INDEX = faiss.read_index(str(faiss_path))
+    if faiss is not None:
+        _INDEX = faiss.read_index(str(faiss_path))
+    else:
+        with open(faiss_path, "rb") as f:
+            vectors = np.load(f, allow_pickle=False)
+        dim = vectors.shape[1] if vectors.ndim == 2 and vectors.shape[1] > 0 else DEFAULT_EMBED_DIM
+        idx = _NumpyIndexFlatIP(dim)
+        if vectors.size > 0:
+            idx.add(vectors)
+        _INDEX = idx
     with open(meta_path, "r", encoding="utf-8") as f:
         _METADATA = [tuple(item) for item in json.load(f)]

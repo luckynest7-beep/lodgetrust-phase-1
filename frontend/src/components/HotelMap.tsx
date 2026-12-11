@@ -15,6 +15,8 @@ interface HotelMapProps {
   initialZoom?: number;
   height?: string;
   onSelectHotel?: (hotel: HotelSearchResult) => void;
+  pinnedCoordinates?: [number, number] | null;
+  onPinMove?: (coords: [number, number]) => void;
 }
 
 export const HotelMap: React.FC<HotelMapProps> = ({
@@ -22,10 +24,17 @@ export const HotelMap: React.FC<HotelMapProps> = ({
   initialZoom = 10,
   height = '420px',
   onSelectHotel,
+  pinnedCoordinates = null,
+  onPinMove,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
+  const userPinMarkerRef = useRef<mapboxgl.Marker | null>(null);
+  const onPinMoveRef = useRef(onPinMove);
+  useEffect(() => {
+    onPinMoveRef.current = onPinMove;
+  }, [onPinMove]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,28 +166,23 @@ export const HotelMap: React.FC<HotelMapProps> = ({
     }
   }, [token, isTokenConfigured, onSelectHotel]);
 
-const GLACIER_MAP_STYLE: any = {
+const OSM_FALLBACK_STYLE: any = {
   version: 8,
   sources: {
-    'carto-glacier': {
+    'osm-streets': {
       type: 'raster',
-      tiles: [
-        'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-        'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-        'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-        'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png'
-      ],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
+      attribution: '&copy; OpenStreetMap contributors'
     }
   },
   layers: [
     {
-      id: 'carto-glacier-layer',
+      id: 'osm-streets-layer',
       type: 'raster',
-      source: 'carto-glacier',
+      source: 'osm-streets',
       minzoom: 0,
-      maxzoom: 20
+      maxzoom: 19
     }
   ]
 };
@@ -191,7 +195,7 @@ const GLACIER_MAP_STYLE: any = {
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
-      style: GLACIER_MAP_STYLE,
+      style: isTokenConfigured ? 'mapbox://styles/mapbox/streets-v12' : OSM_FALLBACK_STYLE,
       center: initialCenter, // [lng, lat]
       zoom: initialZoom,
     });
@@ -206,16 +210,57 @@ const GLACIER_MAP_STYLE: any = {
 
     map.on('load', () => {
       mapRef.current = map;
-      searchHotelsInArea(initialCenter);
+      searchHotelsInArea(pinnedCoordinates || initialCenter);
+    });
+
+    map.on('click', (e) => {
+      if (onPinMoveRef.current) {
+        onPinMoveRef.current([e.lngLat.lng, e.lngLat.lat]);
+      }
     });
 
     return () => {
+      if (userPinMarkerRef.current) {
+        userPinMarkerRef.current.remove();
+        userPinMarkerRef.current = null;
+      }
       markersRef.current.forEach(m => m.remove());
       markersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
   }, [token, isTokenConfigured]);
+
+  // Keep draggable user pin synchronized with pinnedCoordinates
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!pinnedCoordinates) {
+      if (userPinMarkerRef.current) {
+        userPinMarkerRef.current.remove();
+        userPinMarkerRef.current = null;
+      }
+      return;
+    }
+
+    if (!userPinMarkerRef.current) {
+      const pin = new mapboxgl.Marker({ color: '#dc2626', draggable: true })
+        .setLngLat(pinnedCoordinates)
+        .addTo(map);
+      pin.on('dragend', () => {
+        const lngLat = pin.getLngLat();
+        if (onPinMoveRef.current) {
+          onPinMoveRef.current([lngLat.lng, lngLat.lat]);
+        }
+      });
+      userPinMarkerRef.current = pin;
+    } else {
+      userPinMarkerRef.current.setLngLat(pinnedCoordinates);
+    }
+
+    map.flyTo({ center: pinnedCoordinates, zoom: Math.max(map.getZoom(), 15), essential: true });
+  }, [pinnedCoordinates]);
 
   const handleSearchCurrentArea = () => {
     if (mapRef.current) {
@@ -272,6 +317,7 @@ const GLACIER_MAP_STYLE: any = {
         </div>
 
         <button
+          type="button"
           onClick={handleSearchCurrentArea}
           disabled={loading || !isTokenConfigured}
           style={{

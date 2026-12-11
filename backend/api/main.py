@@ -83,7 +83,7 @@ from api.schemas import (  # noqa: E402
     TrustEvaluationResult,
 )
 from api.seed_index import seed_dummy_index  # noqa: E402
-from geocoding import geocode_address  # noqa: E402
+from geocoding import geocode_address, reverse_geocode, search_geocode_candidates  # noqa: E402
 from hotel_database import get_available_cities, init_hotel_database, query_hotels, get_chennai_geojson  # noqa: E402
 from supabase_client import get_supabase  # noqa: E402
 
@@ -237,7 +237,9 @@ async def analyze_images(
     price: Optional[float] = Form(0.0),
     food_included: Optional[bool] = Form(False),
     food_description: Optional[str] = Form(""),
-    hotel_name: Optional[str] = Form("")
+    hotel_name: Optional[str] = Form(""),
+    latitude: Optional[float] = Form(None),
+    longitude: Optional[float] = Form(None),
 ):
     """Analyze one or more uploaded listing images across B1, B2, B3, and Module D."""
     if not files:
@@ -246,10 +248,17 @@ async def analyze_images(
             detail="No files were provided for analysis.",
         )
 
-    # Return stored analysis immediately if hotel_name and location already exist in Supabase
+    has_explicit_coords = (
+        latitude is not None
+        and longitude is not None
+        and -90.0 <= latitude <= 90.0
+        and -180.0 <= longitude <= 180.0
+    )
+
+    # Return stored analysis immediately if hotel_name and location already exist in Supabase (unless explicit pin override)
     clean_name = (hotel_name or "").strip()
     clean_loc = (location or "").strip()
-    if clean_name and clean_loc:
+    if clean_name and clean_loc and not has_explicit_coords:
         supabase = get_supabase()
         if supabase:
             try:
@@ -391,14 +400,21 @@ async def analyze_images(
         aggregated = FeatureVector()
 
 
-    # Run Compliance RAG on aggregated detected amenities + listing description claims
+    # Run Compliance RAG on ALL aggregated photo analysis signals + listing description & food info
     compliance_res = None
     if check_compliance and star_category is not None:
         try:
             claimed = list(aggregated.detected_objects.keys()) if (aggregated and aggregated.detected_objects) else []
-            # Extract common amenities claimed in description text
-            if description:
-                desc_lower = description.lower()
+            # Also include matched expected amenities from the photo Amenity Checker
+            if aggregated and aggregated.matched_amenities:
+                for am in aggregated.matched_amenities:
+                    if am not in claimed:
+                        claimed.append(am)
+
+            # Extract common amenities claimed in description & food text
+            combined_listing_text = f"{description or ''} {food_description or ''}".strip()
+            if combined_listing_text:
+                desc_lower = combined_listing_text.lower()
                 amenity_keywords = {
                     "wifi": "Free WiFi",
                     "wi-fi": "Free WiFi",
@@ -413,12 +429,59 @@ async def analyze_images(
                     "kettle": "Electric Kettle / Tea Maker",
                     "safe": "In-room Safe",
                     "parking": "Parking Facility",
+                    "wardrobe": "Wardrobe / Closet",
+                    "closet": "Wardrobe / Closet",
+                    "fridge": "Mini-Fridge / Refrigerator",
+                    "refrigerator": "Mini-Fridge / Refrigerator",
+                    "bathroom": "Private Bathroom",
+                    "hot water": "Hot Water / Geyser",
+                    "geyser": "Hot Water / Geyser",
+                    "housekeeping": "Housekeeping",
                 }
                 for kw, standard_label in amenity_keywords.items():
                     if kw in desc_lower and standard_label not in claimed:
                         claimed.append(standard_label)
 
-            comp_data = check_compliance(star_category, claimed)
+            # Summarize B1/B2 authenticity signals across uploaded images
+            stolen_flagged = any(bool(r.b1_stolen and r.b1_stolen.is_flagged) for r in per_image_results)
+            ai_labels = [
+                f"{r.filename}: {r.b2_ai_generated.label} ({round((r.b2_ai_generated.confidence or 0) * 100)}%)"
+                for r in per_image_results
+                if r.b2_ai_generated
+            ]
+            auth_summary_text = (
+                f"{'Reused/stolen photo flagged' if stolen_flagged else 'Original photos'}; "
+                + (", ".join(ai_labels) if ai_labels else "AI check unavailable")
+            )
+
+            agg_dump = aggregated.model_dump() if hasattr(aggregated, "model_dump") else (
+                aggregated.dict() if hasattr(aggregated, "dict") else {}
+            )
+            analysis_data = {
+                "hotel_name": (hotel_name or "").strip(),
+                "location": (location or "").strip(),
+                "claimed_price": price or 0.0,
+                "description": description or "",
+                "food_included": bool(food_included),
+                "food_description": food_description or "",
+                "detected_objects": agg_dump.get("detected_objects") or {},
+                "matched_amenities": agg_dump.get("matched_amenities") or [],
+                "missing_amenities": agg_dump.get("missing_amenities") or [],
+                "amenity_completeness_score": agg_dump.get("amenity_completeness_score"),
+                "style_tier": agg_dump.get("style_tier"),
+                "style_confidence": agg_dump.get("style_confidence"),
+                "aesthetic_score": agg_dump.get("aesthetic_score"),
+                "composite_aesthetic": agg_dump.get("composite_aesthetic"),
+                "lighting_analysis": agg_dump.get("lighting_analysis"),
+                "color_analysis": agg_dump.get("color_analysis"),
+                "authenticity_signals": {
+                    "stolen_flagged": stolen_flagged,
+                    "per_image_ai": ai_labels,
+                    "summary": auth_summary_text,
+                },
+            }
+
+            comp_data = check_compliance(star_category, claimed, analysis_data=analysis_data)
             if "error" not in comp_data:
                 compliance_res = ComplianceResult(**comp_data)
             else:
@@ -497,9 +560,22 @@ async def analyze_images(
         trust_evaluation=trust_eval_res,
     )
 
-    # Geocode address and persist to Supabase
-    if location and location.strip():
-        geo = await geocode_address(location)
+    # Use explicit map-pinned coordinates if provided; otherwise multi-stage geocode hotel_name + location
+    if has_explicit_coords:
+        rev_addr = await reverse_geocode(latitude, longitude)
+        geo = {
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+            "matched_address": rev_addr or (location or "").strip() or f"{latitude:.6f}, {longitude:.6f}",
+            "source": "user_pin",
+            "precision": "exact_pin",
+        }
+    elif (location and location.strip()) or (hotel_name and hotel_name.strip()):
+        geo = await geocode_address(location or "", hotel_name=hotel_name or "")
+    else:
+        geo = None
+
+    if has_explicit_coords or (location and location.strip()) or (hotel_name and hotel_name.strip()):
         if not geo:
             response_obj.geocode_error = "missing_token_or_no_match"
         elif "error" in geo:
@@ -522,9 +598,10 @@ async def analyze_images(
                     elif aggregated.aesthetic_score is not None:
                         aes_score = aggregated.aesthetic_score
 
+                    raw_addr_val = (location or "").strip() or geo["matched_address"]
                     row = {
                         "hotel_name": (hotel_name or "").strip() or None,
-                        "raw_address": location.strip(),
+                        "raw_address": raw_addr_val,
                         "matched_address": geo["matched_address"],
                         "latitude": geo["latitude"],
                         "longitude": geo["longitude"],
@@ -552,6 +629,17 @@ async def analyze_images(
     return response_obj
 
 
+@app.get("/api/geocode/search")
+async def search_location_candidates(
+    q: str = Query("", description="Address, coordinates, or Google Maps URL"),
+    hotel_name: str = Query("", description="Optional hotel/lodge name for POI accuracy"),
+    limit: int = Query(5, ge=1, le=10),
+):
+    """Search ranked geocoding candidates for interactive pin preview & adjustment."""
+    candidates = await search_geocode_candidates(q, hotel_name=hotel_name, limit=limit)
+    return {"candidates": candidates}
+
+
 @app.get("/api/location-price", response_model=LocationPriceResult)
 async def check_location_price(
     location: str = Query(""),
@@ -574,10 +662,10 @@ async def list_supported_cities():
 
 def _fetch_supabase_hotels() -> List[HotelListing]:
     """Fetch user-analyzed hotels from Supabase hotel_analyses table."""
-    supabase = get_supabase()
-    if not supabase:
-        return []
     try:
+        supabase = get_supabase()
+        if not supabase:
+            return []
         res = supabase.table("hotel_analyses").select(
             "id, hotel_name, raw_address, matched_address, latitude, longitude, "
             "claimed_star_rating, claimed_price, trust_score, compliance_ratio, "

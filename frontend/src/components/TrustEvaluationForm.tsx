@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HotelMap, HotelSearchResult } from './HotelMap';
-import { getCities, CityInfo } from '../lib/api';
+import { getCities, CityInfo, searchGeocodeCandidates, GeocodeCandidate } from '../lib/api';
 
 interface TrustEvaluationFormProps {
   selectedFiles: File[];
@@ -26,6 +26,10 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
   const [hotelName, setHotelName] = useState('');
   const [location, setLocation] = useState(initialLocation || 'Chennai');
   const [showMap, setShowMap] = useState(false);
+  const [pinnedCoords, setPinnedCoords] = useState<[number, number] | null>(null); // [lng, lat]
+  const [geoCandidates, setGeoCandidates] = useState<GeocodeCandidate[]>([]);
+  const [geoSearching, setGeoSearching] = useState(false);
+  const [geoSearchError, setGeoSearchError] = useState<string | null>(null);
   const [description, setDescription] = useState(initialDescription || '');
   const [price, setPrice] = useState<number | ''>(initialPrice !== undefined ? initialPrice : '');
   const [foodIncluded, setFoodIncluded] = useState(false);
@@ -61,9 +65,38 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
   };
 
   const handleSelectHotel = (hotel: HotelSearchResult) => {
+    setHotelName((prev) => prev || hotel.name);
     setLocation(hotel.name + ', ' + hotel.address);
+    if (hotel.coordinates && hotel.coordinates.length >= 2) {
+      setPinnedCoords([hotel.coordinates[0], hotel.coordinates[1]]);
+    }
     if (!description) {
       setDescription(`Verified lodging listing for ${hotel.name}.`);
+    }
+  };
+
+  const handleFindLocationPin = async () => {
+    if (!location.trim() && !hotelName.trim()) {
+      setGeoSearchError('Enter a hotel name, address, Google Maps link, or coordinates first.');
+      return;
+    }
+    setGeoSearching(true);
+    setGeoSearchError(null);
+    try {
+      const candidates = await searchGeocodeCandidates(location, hotelName, 5);
+      setGeoCandidates(candidates);
+      if (candidates.length > 0) {
+        const top = candidates[0];
+        setPinnedCoords([top.longitude, top.latitude]);
+        setShowMap(true);
+      } else {
+        setGeoSearchError('No matching location found. Open the map and click directly on the property.');
+        setShowMap(true);
+      }
+    } catch (err: any) {
+      setGeoSearchError(err.message || 'Location search failed');
+    } finally {
+      setGeoSearching(false);
     }
   };
 
@@ -75,7 +108,9 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
       price: price === '' ? 0 : price,
       foodIncluded,
       foodDescription,
-      stars
+      stars,
+      latitude: pinnedCoords ? pinnedCoords[1] : null,
+      longitude: pinnedCoords ? pinnedCoords[0] : null,
     });
   };
 
@@ -358,21 +393,154 @@ export const TrustEvaluationForm: React.FC<TrustEvaluationFormProps> = ({
         />
       </div>
 
-      {/* 2. Location Box */}
+      {/* 2. Location Box + Interactive Map Pin Picker */}
       <div className="form-group" style={{ marginBottom: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
           <label className="eyebrow-label" style={{ fontSize: '11.5px', letterSpacing: '0.08em', color: '#000000', fontWeight: 850, margin: 0 }}>
-            2. LOCATION
+            2. LOCATION (ADDRESS, GOOGLE MAPS LINK, OR LAT, LNG)
           </label>
-          <span style={{ fontSize: '11px', color: '#0071E3', fontWeight: 800, background: 'rgba(0, 113, 227, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>Vector Indexed</span>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            {pinnedCoords && (
+              <span style={{ fontSize: '11px', color: '#065F46', fontWeight: 800, background: 'rgba(5, 150, 105, 0.14)', border: '1px solid rgba(5, 150, 105, 0.35)', padding: '2px 8px', borderRadius: '6px' }}>
+                Pinned: {pinnedCoords[1].toFixed(5)}, {pinnedCoords[0].toFixed(5)}
+              </span>
+            )}
+            <span style={{ fontSize: '11px', color: '#0071E3', fontWeight: 800, background: 'rgba(0, 113, 227, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>POI + PIN Verified</span>
+          </div>
         </div>
         <input 
           type="text"
-          placeholder="e.g. Taj Coromandel, Nungambakkam, Chennai"
+          placeholder="e.g. Taj Coromandel, Nungambakkam, Chennai (or paste Google Maps URL / 13.0584, 80.2493)"
           value={location}
-          onChange={(e) => setLocation(e.target.value)}
+          onChange={(e) => {
+            setLocation(e.target.value);
+            if (pinnedCoords) setPinnedCoords(null);
+          }}
           disabled={disabled}
         />
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={handleFindLocationPin}
+            disabled={disabled || geoSearching}
+            style={{
+              background: '#0056b3',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '10px',
+              padding: '8px 14px',
+              fontSize: '12.5px',
+              fontWeight: 800,
+              cursor: disabled || geoSearching ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {geoSearching ? 'Locating Property...' : 'Find & Preview Pin'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMap(!showMap)}
+            disabled={disabled}
+            style={{
+              background: 'rgba(255, 255, 255, 0.28)',
+              color: '#000000',
+              border: '1.5px solid rgba(255, 255, 255, 0.45)',
+              borderRadius: '10px',
+              padding: '8px 14px',
+              fontSize: '12.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+            }}
+          >
+            {showMap ? 'Hide Map Picker' : 'Pin Manually on Map'}
+          </button>
+
+          {pinnedCoords && (
+            <button
+              type="button"
+              onClick={() => setPinnedCoords(null)}
+              style={{
+                background: 'transparent',
+                color: '#DC2626',
+                border: 'none',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Clear Exact Pin
+            </button>
+          )}
+        </div>
+
+        {geoSearchError && (
+          <div style={{ marginTop: '8px', fontSize: '12px', fontWeight: 700, color: '#991B1B' }}>
+            {geoSearchError}
+          </div>
+        )}
+
+        {geoCandidates.length > 0 && (
+          <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 800, color: '#334155' }}>
+              Select the best match (or click/drag the red pin on the map below):
+            </div>
+            {geoCandidates.map((cand, idx) => {
+              const isSelected = Boolean(
+                pinnedCoords &&
+                Math.abs(pinnedCoords[1] - cand.latitude) < 1e-4 &&
+                Math.abs(pinnedCoords[0] - cand.longitude) < 1e-4
+              );
+              return (
+                <button
+                  key={`${cand.source}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setPinnedCoords([cand.longitude, cand.latitude]);
+                    setShowMap(true);
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '8px 12px',
+                    borderRadius: '10px',
+                    background: isSelected ? 'rgba(5, 150, 105, 0.16)' : 'rgba(255, 255, 255, 0.25)',
+                    border: isSelected ? '1.5px solid #059669' : '1px solid rgba(255, 255, 255, 0.45)',
+                    color: '#000000',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span style={{ fontSize: '12.5px', fontWeight: 750 }}>
+                    {cand.matched_address}
+                  </span>
+                  <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0056b3' }}>
+                    {cand.source} • {cand.precision}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {showMap && (
+          <div style={{ marginTop: '12px' }}>
+            <div style={{ fontSize: '11.5px', fontWeight: 750, color: '#0F172A', marginBottom: '6px' }}>
+              Click anywhere on the map or drag the red pin to set the exact building position.
+            </div>
+            <HotelMap
+              initialCenter={pinnedCoords || getCoordinatesForLocation(location)}
+              initialZoom={pinnedCoords ? 15 : 12}
+              height="340px"
+              pinnedCoordinates={pinnedCoords}
+              onPinMove={(coords) => setPinnedCoords(coords)}
+              onSelectHotel={handleSelectHotel}
+            />
+          </div>
+        )}
       </div>
 
       {/* 3. Description Box */}

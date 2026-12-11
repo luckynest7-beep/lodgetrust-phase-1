@@ -1,6 +1,6 @@
 """Pydantic schemas for LodgeTrust Module B API."""
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -95,6 +95,21 @@ class AnalyzeImageResult(BaseModel):
     errors: List[str] = Field(default_factory=list, description="Sub-module error messages if any occurred")
 
 
+class RagCriterionMatch(BaseModel):
+    title: str = Field(..., description="HRACC regulatory chunk title")
+    criteria_type: str = Field(default="HRACC Guidelines", description="Category/annexure of the regulatory chunk")
+    star_category: int = Field(default=0, description="Star category tag (0 = general/cross-category)")
+    excerpt: str = Field(..., description="Relevant regulatory standard excerpt")
+    relevance_score: Optional[float] = Field(default=None, description="Semantic retrieval relevance (0.0 - 1.0)")
+
+
+class StandardVerificationItem(BaseModel):
+    standard: str = Field(..., description="Official HRACC standard name")
+    status: str = Field(..., description="MET or UNCONFIRMED")
+    source: str = Field(..., description="Photo Amenity Checker, Visual & Lighting, Listing Description, Photo + Description, or Unconfirmed")
+    evidence: str = Field(default="", description="Concrete evidence observed from photo analysis or listing text")
+
+
 class ComplianceResult(BaseModel):
     star_claimed: int = Field(..., description="The star category verified against")
     criteria_total: int = Field(..., description="Total number of criteria evaluated")
@@ -102,6 +117,10 @@ class ComplianceResult(BaseModel):
     missing: List[str] = Field(default_factory=list, description="List of missing criteria")
     met_list: List[str] = Field(default_factory=list, description="List of met criteria")
     compliance_ratio: float = Field(..., description="Ratio of met criteria to total criteria (0.0 - 1.0)")
+    rag_summary: Optional[str] = Field(default=None, description="RAG synthesis connecting photo detections, visual signals, and HRACC rules")
+    rag_chunks: List[RagCriterionMatch] = Field(default_factory=list, description="Top HRACC regulatory clauses retrieved via RAG")
+    verified_standards: List[StandardVerificationItem] = Field(default_factory=list, description="Per-standard verification status, source, and evidence")
+    connected_signals: Optional[Dict[str, Any]] = Field(default=None, description="Snapshot of all analysis data passed to the HRACC RAG checker")
     error: Optional[str] = Field(default=None, description="Error message if compliance check failed")
 
 

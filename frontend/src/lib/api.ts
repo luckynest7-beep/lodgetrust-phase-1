@@ -84,6 +84,34 @@ export interface AnalyzeImageResult {
   errors: string[];
 }
 
+export interface RagCriterionMatch {
+  title: string;
+  criteria_type: string;
+  star_category: number;
+  excerpt: string;
+  relevance_score?: number | null;
+}
+
+export interface StandardVerificationItem {
+  standard: string;
+  status: string;
+  source: string;
+  evidence: string;
+}
+
+export interface ConnectedSignalsSnapshot {
+  detected_objects?: Record<string, number>;
+  matched_amenities?: string[];
+  amenity_completeness_score?: number | null;
+  style_tier?: string | null;
+  aesthetic_score?: number | null;
+  lighting_score?: number | null;
+  exposure_category?: string | null;
+  food_included?: boolean;
+  description_used?: boolean;
+  authenticity_status?: string | null;
+}
+
 export interface ComplianceResult {
   star_claimed: number;
   criteria_total: number;
@@ -91,6 +119,10 @@ export interface ComplianceResult {
   missing: string[];
   met_list: string[];
   compliance_ratio: number;
+  rag_summary?: string | null;
+  rag_chunks?: RagCriterionMatch[];
+  verified_standards?: StandardVerificationItem[];
+  connected_signals?: ConnectedSignalsSnapshot | null;
   error?: string | null;
 }
 
@@ -143,6 +175,33 @@ export interface ExpectedAmenitiesResponse {
   expected_amenities: string[];
 }
 
+export interface GeocodeCandidate {
+  name: string;
+  latitude: number;
+  longitude: number;
+  matched_address: string;
+  source: string;
+  precision: string;
+}
+
+export async function searchGeocodeCandidates(
+  query: string,
+  hotelName: string = '',
+  limit: number = 5
+): Promise<GeocodeCandidate[]> {
+  const params = new URLSearchParams({
+    q: query,
+    hotel_name: hotelName,
+    limit: limit.toString(),
+  });
+  const response = await fetch(`${API_BASE}/api/geocode/search?${params.toString()}`);
+  if (!response.ok) {
+    throw new Error('Failed to search location candidates');
+  }
+  const data = await response.json();
+  return data.candidates || [];
+}
+
 export async function analyzeImages(
   files: File[], 
   starCategory: number = 3,
@@ -151,7 +210,9 @@ export async function analyzeImages(
   foodIncluded: boolean = false,
   foodDescription: string = '',
   location: string = '',
-  hotelName: string = ''
+  hotelName: string = '',
+  latitude?: number | null,
+  longitude?: number | null
 ): Promise<AnalyzeListingResponse> {
   const formData = new FormData();
   files.forEach((file) => formData.append('files', file));
@@ -162,6 +223,10 @@ export async function analyzeImages(
   formData.append('price', price.toString());
   formData.append('food_included', foodIncluded.toString());
   formData.append('food_description', foodDescription);
+  if (latitude !== undefined && latitude !== null && longitude !== undefined && longitude !== null) {
+    formData.append('latitude', latitude.toString());
+    formData.append('longitude', longitude.toString());
+  }
 
   const response = await fetch(`${API_BASE}/api/analyze`, {
     method: 'POST',

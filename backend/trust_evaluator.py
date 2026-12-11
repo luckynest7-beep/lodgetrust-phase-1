@@ -68,7 +68,24 @@ def analyze_hotel_review(
         mod_d_output = precomputed_mod_d
     else:
         print("2. Running Module D (Regulatory Compliance Check)...")
-        mod_d_output = check_compliance(claimed_star_rating, detected_amenities)
+        mod_d_output = check_compliance(
+            claimed_star_rating,
+            detected_amenities,
+            analysis_data={
+                "description": description,
+                "claimed_price": claimed_price,
+                "detected_objects": mod_b_output.get("detected_objects") or {},
+                "matched_amenities": mod_b_output.get("matched_amenities") or [],
+                "missing_amenities": mod_b_output.get("missing_amenities") or [],
+                "amenity_completeness_score": mod_b_output.get("amenity_completeness_score"),
+                "style_tier": mod_b_output.get("style_tier"),
+                "style_confidence": mod_b_output.get("style_confidence"),
+                "aesthetic_score": mod_b_output.get("aesthetic_score"),
+                "composite_aesthetic": mod_b_output.get("composite_aesthetic"),
+                "lighting_analysis": mod_b_output.get("lighting_analysis"),
+                "color_analysis": mod_b_output.get("color_analysis"),
+            },
+        )
         
     compliance_ratio = mod_d_output.get('compliance_ratio', 0.0) if mod_d_output else 0.0
     print(f"   Compliance Ratio: {compliance_ratio * 100}%")

@@ -65,7 +65,9 @@ export const App: React.FC = () => {
         formData?.foodIncluded || false,
         formData?.foodDescription || '',
         formData?.location || '',
-        formData?.hotelName || ''
+        formData?.hotelName || '',
+        formData?.latitude,
+        formData?.longitude
       );
       setResults(data);
     } catch (err: any) {
